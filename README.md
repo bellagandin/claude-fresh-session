@@ -86,6 +86,16 @@ Handoffs live in `<project>/.claude/handoff/` (it gets its own `.gitignore`), or
 - `clear` is only automatic in tmux and iTerm2.
 - The handoff is only as good as what Claude writes; the next session treats it as claims to check.
 
+## Tests
+
+`evals/` holds six [plugin eval](https://code.claude.com/docs/en/plugin-evals.md) cases that check Claude picks the right skill: two requests that should run `fresh-session`, two that should run `hand-off-to-new-session`, and two that should run neither. The cases allow no Bash, so nothing is typed into a terminal or opened. From the repository root:
+
+```bash
+claude plugin eval . --ablation none
+```
+
+Each case runs three times, and every run is a real model call on your account. Add `--runs 1` for a quick pass, or drop `--ablation none` to also run each case without the plugin. Results go to `evals/results/`, which is git-ignored.
+
 ## License and security
 
 [MIT](LICENSE). To report a security problem, see [SECURITY.md](SECURITY.md).
