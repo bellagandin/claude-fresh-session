@@ -1,0 +1,138 @@
+#!/usr/bin/env bash
+# new-session.sh: hand the work over to a new Claude Code session in a new terminal tab.
+#
+# Needs no hooks, so it works as a plain skill (copied into ~/.claude/skills) as well as inside the fresh-session
+# plugin. It saves the handoff, then opens a new tab in the same folder running `claude -n <name> "<prompt>"`, the
+# prompt pointing at the handoff (tmux, iTerm2, WezTerm, kitty, Ghostty, GNOME Terminal; Terminal.app and other macOS
+# terminals get a new window). This chat stays as it is.
+#
+# Usage (the hand-off-to-new-session skill calls it; you can run it yourself too):
+#   new-session.sh [--stdin] [--name <name>] [--prompt <text>] [--no-handoff] [-- <claude args>]
+#   new-session.sh path       # prints where the handoff file goes
+# --stdin reads the handoff from standard input instead of the handoff file.
+#
+# Files live in $CLAUDE_HANDOFF_DIR, by default <project>/.claude/handoff (it gets its own .gitignore):
+# <stamp>.md is the handoff, <stamp>.prompt.txt and <stamp>.launch.sh start the new session.
+# NEW_SESSION_NO_OPEN=1 writes the launcher and prints it without opening a tab (for testing).
+
+set -u
+
+dir="${CLAUDE_PROJECT_DIR:-$(pwd)}"
+base="${CLAUDE_HANDOFF_DIR:-$dir/.claude/handoff}"
+handoff="$base/next.md"
+
+say() { printf '%s\n' "$*"; }
+warn() { printf 'new-session: %s\n' "$*" >&2; }
+q() { printf '%q' "$1"; }
+
+prepare_base() {
+  mkdir -p "$base"
+  [ -f "$base/.gitignore" ] || printf '*\n' >"$base/.gitignore"
+}
+
+# Open a new tab (or window) in the terminal this session runs in, running the launcher script.
+open_tab() { # launcher name
+  local launcher="$1" name="$2"
+  if [ -n "${TMUX:-}" ] && command -v tmux >/dev/null 2>&1; then
+    tmux new-window -c "$dir" -n "$name" "bash $(q "$launcher")" && say "Opened tmux window '$name'." && return 0
+  fi
+  case "${TERM_PROGRAM:-}" in
+    iTerm.app)
+      osascript - "bash $(q "$launcher")" <<'APPLESCRIPT' && say "Opened a new iTerm2 tab." && return 0
+on run argv
+  tell application "iTerm2"
+    if (count of windows) is 0 then create window with default profile
+    tell current window
+      set newTab to (create tab with default profile)
+      tell current session of newTab to write text (item 1 of argv)
+    end tell
+  end tell
+end run
+APPLESCRIPT
+      ;;
+    WezTerm)
+      wezterm cli spawn --cwd "$dir" -- bash "$launcher" >/dev/null && say "Opened a new WezTerm tab." && return 0
+      ;;
+    ghostty)
+      if [ "$(uname)" = Darwin ]; then
+        open -na Ghostty --args --working-directory="$dir" -e bash "$launcher" && say "Opened a new Ghostty window." && return 0
+      else
+        nohup ghostty --working-directory="$dir" -e bash "$launcher" >/dev/null 2>&1 &
+        say "Opened a new Ghostty window." && return 0
+      fi
+      ;;
+  esac
+  if [ -n "${KITTY_WINDOW_ID:-}" ] && command -v kitty >/dev/null 2>&1; then
+    kitty @ launch --type=tab --cwd "$dir" bash "$launcher" >/dev/null 2>&1 && say "Opened a new kitty tab." && return 0
+  fi
+  if [ "$(uname)" = Darwin ]; then
+    osascript - "bash $(q "$launcher")" <<'APPLESCRIPT' && say "Opened a new Terminal window (this terminal can't open a tab from a script)." && return 0
+on run argv
+  tell application "Terminal"
+    activate
+    do script (item 1 of argv)
+  end tell
+end run
+APPLESCRIPT
+  elif command -v gnome-terminal >/dev/null 2>&1; then
+    gnome-terminal --tab --working-directory="$dir" -- bash "$launcher" && say "Opened a new GNOME Terminal tab." && return 0
+  fi
+  return 1
+}
+
+cmd_new() {
+  local name="" prompt="" use_handoff=1 from_stdin=0 no_open="${NEW_SESSION_NO_OPEN:-0}"
+  local -a extra=()
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --name) name="${2:-}"; shift ;;
+      --prompt) prompt="${2:-}"; shift ;;
+      --stdin) from_stdin=1 ;;
+      --no-handoff) use_handoff=0 ;;
+      --) shift; extra=("$@"); break ;;
+      *) warn "unknown option $1"; exit 1 ;;
+    esac
+    shift
+  done
+  if ! command -v claude >/dev/null 2>&1; then
+    warn "the claude command is not on PATH."
+    exit 1
+  fi
+  local stamp
+  stamp=$(date +%Y%m%d-%H%M%S)
+  [ -n "$name" ] || name="handoff-$stamp"
+  prepare_base
+  if [ "$use_handoff" = 1 ]; then
+    [ "$from_stdin" = 1 ] && cat >"$handoff"
+    if [ ! -s "$handoff" ]; then
+      warn "no handoff at $handoff: write it first or pass it with --stdin."
+      exit 1
+    fi
+    mv "$handoff" "$base/$stamp.md"
+    local rel="${base#"$dir"/}/$stamp.md"
+    prompt="${prompt:+$prompt
+
+}Another chat handed this work over in $rel: read it first, treat its claims as things to check, then do its Next step."
+  fi
+  local launcher="$base/$stamp.launch.sh" prompt_file="$base/$stamp.prompt.txt"
+  printf '%s' "$prompt" >"$prompt_file"
+  {
+    say '#!/usr/bin/env bash'
+    say "cd $(q "$dir") || exit 1"
+    say "prompt=\$(cat $(q "$prompt_file"))"
+    local args="" a
+    for a in ${extra[@]+"${extra[@]}"}; do args+=" $(q "$a")"; done
+    say "if [ -n \"\$prompt\" ]; then exec claude -n $(q "$name")$args \"\$prompt\"; else exec claude -n $(q "$name")$args; fi"
+  } >"$launcher"
+  chmod +x "$launcher"
+  if [ "$no_open" = 1 ] || ! open_tab "$launcher" "$name"; then
+    say "Couldn't open a tab from this terminal. Run this in a new tab yourself:"
+    say "  bash $(q "$launcher")"
+  fi
+}
+
+case "${1:-}" in
+  path) say "$handoff" ;;
+  -h | --help) sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//' ;;
+  *) cmd_new "$@" ;;
+esac

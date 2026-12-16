@@ -6,6 +6,7 @@ Long sessions get slow and expensive, because every turn re-reads the whole conv
 
 - **`/fresh-session`** or **`/fresh-session clear`**: clears this session and carries on from the handoff. In tmux and iTerm2 this happens by itself when Claude's turn ends. In other terminals you type `/clear` and the handoff still loads.
 - **`/fresh-session tab <name>`**: keeps this session and opens a new terminal tab running `claude -n <name>`, whose first prompt points at the handoff.
+- **`/hand-off-to-new-session <name>`**: the same new-tab handoff as its own skill. Claude picks it when you ask to continue in a new session, and it needs no hooks, so it also works as a plain skill without the plugin.
 
 ## Install
 
@@ -30,6 +31,16 @@ cd claude-fresh-session
 `install.sh` copies `skills/fresh-session/SKILL.md` and `hooks/session-handoff.sh`, and adds two hooks to `settings.json` (keeping a `settings.json.bak`). To do it by hand, copy the two files and merge [`settings.example.json`](settings.example.json) into `~/.claude/settings.json`. Use one way, not both.
 
 Requires bash, python3 (for `install.sh` only) and the `claude` command on your `PATH`.
+
+### Just the new-session skill, no plugin or hooks
+
+`hand-off-to-new-session` is self-contained, so you can copy its folder alone:
+
+```bash
+cp -r skills/hand-off-to-new-session ~/.claude/skills/
+```
+
+That gives you the new-tab handoff. Clearing the same session (`/fresh-session`) still needs the plugin or `install.sh`: it relies on a Stop hook and a SessionStart hook that keep working across `/clear`, and hooks declared inside a skill are removed when `/clear` runs ([hooks reference](https://code.claude.com/docs/en/hooks)).
 
 ## How it works
 

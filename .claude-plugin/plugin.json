@@ -1,7 +1,7 @@
 {
   "name": "fresh-session",
   "displayName": "Fresh Session",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Start over with a fresh context without losing the thread: /fresh-session writes a handoff, then runs /clear and continues, or opens a new terminal tab with a new Claude Code session that starts from it.",
   "author": {
     "name": "bellagandin",
