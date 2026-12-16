@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # install.sh: install /fresh-session without the plugin system, for every project (into ~/.claude), or for one project with --project <dir>.
-# Copies the skill and the hook script, then adds the two hooks to that settings.json (a backup is kept as
-# settings.json.bak). Running it again updates the files and doesn't add the hooks twice. Needs python3.
+# Copies both skills and the hook script, then adds the two hooks to that settings.json. The first run keeps the
+# original as settings.json.bak, and later runs leave that backup alone. Running it again updates the files and
+# doesn't add the hooks twice. Needs python3.
 set -euo pipefail
 
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -14,7 +15,8 @@ if [ "${1:-}" = "--project" ]; then
   [ -n "${2:-}" ] || { echo "usage: install.sh [--project <dir>]" >&2; exit 1; }
   target="$(cd "$2" && pwd)/.claude"
   script_ref='$CLAUDE_PROJECT_DIR/.claude/hooks/session-handoff.sh'
-  skill_ref=".claude/hooks/session-handoff.sh"
+  # Claude Code fills in ${CLAUDE_PROJECT_DIR} in a skill's text, so the path holds wherever Claude has cd'd to.
+  skill_ref='${CLAUDE_PROJECT_DIR}/.claude/hooks/session-handoff.sh'
 fi
 
 mkdir -p "$target/hooks" "$target/skills/fresh-session"
@@ -30,16 +32,17 @@ cp "$here/skills/hand-off-to-new-session/scripts/new-session.sh" "$target/skills
 chmod +x "$target/skills/hand-off-to-new-session/scripts/new-session.sh"
 
 settings="$target/$settings_name"
-[ -f "$settings" ] && cp "$settings" "$settings.bak"
-
 python3 - "$settings" "$script_ref" <<'PY'
 import json, os, sys
 
 path, ref = sys.argv[1], sys.argv[2]
+backup = path + ".bak"
 data = {}
+original = None
 if os.path.exists(path):
     with open(path) as f:
-        text = f.read().strip()
+        original = f.read()
+    text = original.strip()
     data = json.loads(text) if text else {}
 
 hooks = data.setdefault("hooks", {})
@@ -60,9 +63,15 @@ def add(event, matcher, sub):
 add("Stop", None, "stop-hook")
 add("SessionStart", "clear", "clear-hook")
 
-with open(path, "w") as f:
-    json.dump(data, f, indent=2)
-    f.write("\n")
+new = json.dumps(data, indent=2) + "\n"
+if new != original:
+    # Back up only the settings as they were before install.sh first changed them: once a .bak exists, or when
+    # nothing changes (a re-run), the backup stays as it is.
+    if original is not None and not os.path.exists(backup):
+        with open(backup, "w") as f:
+            f.write(original)
+    with open(path, "w") as f:
+        f.write(new)
 PY
 
 echo "Installed /fresh-session and /hand-off-to-new-session in $target."
