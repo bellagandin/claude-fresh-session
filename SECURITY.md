@@ -9,6 +9,7 @@ Useful to include: what you ran, your OS, terminal and shell, and what happened.
 ## What's in scope
 
 - `hooks/session-handoff.sh`, which types into your own terminal pane (tmux `send-keys`, iTerm2 AppleScript) and opens new tabs that run `claude`.
+- `skills/hand-off-to-new-session/scripts/new-session.sh`, which opens new tabs that run `claude`.
 - `install.sh`, which copies files into `~/.claude` (or a project's `.claude`) and edits `settings.json`, keeping a `settings.json.bak`.
 
 Only the latest commit on `main` is supported.

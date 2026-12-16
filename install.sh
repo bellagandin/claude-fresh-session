@@ -23,6 +23,11 @@ chmod +x "$target/hooks/session-handoff.sh"
 # The skill names the script by the plugin's path; point it at the copied script instead.
 sed "s|\${CLAUDE_PLUGIN_ROOT}/hooks/session-handoff.sh|$skill_ref|g" \
   "$here/skills/fresh-session/SKILL.md" >"$target/skills/fresh-session/SKILL.md"
+# hand-off-to-new-session needs no hooks: copy its folder as is.
+mkdir -p "$target/skills/hand-off-to-new-session/scripts"
+cp "$here/skills/hand-off-to-new-session/SKILL.md" "$target/skills/hand-off-to-new-session/SKILL.md"
+cp "$here/skills/hand-off-to-new-session/scripts/new-session.sh" "$target/skills/hand-off-to-new-session/scripts/new-session.sh"
+chmod +x "$target/skills/hand-off-to-new-session/scripts/new-session.sh"
 
 settings="$target/$settings_name"
 [ -f "$settings" ] && cp "$settings" "$settings.bak"
@@ -60,5 +65,5 @@ with open(path, "w") as f:
     f.write("\n")
 PY
 
-echo "Installed /fresh-session in $target."
+echo "Installed /fresh-session and /hand-off-to-new-session in $target."
 echo "Restart Claude Code (or open /hooks) so it picks up the new hooks."
