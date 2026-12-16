@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# install.sh: install /fresh-session for every project (into ~/.claude), or for one project with --project <dir>.
+# install.sh: install /fresh-session without the plugin system, for every project (into ~/.claude), or for one project with --project <dir>.
 # Copies the skill and the hook script, then adds the two hooks to that settings.json (a backup is kept as
 # settings.json.bak). Running it again updates the files and doesn't add the hooks twice. Needs python3.
 set -euo pipefail
@@ -7,18 +7,22 @@ set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 target="$HOME/.claude"
 script_ref='$HOME/.claude/hooks/session-handoff.sh'
+skill_ref="$HOME/.claude/hooks/session-handoff.sh"
 settings_name="settings.json"
 
 if [ "${1:-}" = "--project" ]; then
   [ -n "${2:-}" ] || { echo "usage: install.sh [--project <dir>]" >&2; exit 1; }
   target="$(cd "$2" && pwd)/.claude"
   script_ref='$CLAUDE_PROJECT_DIR/.claude/hooks/session-handoff.sh'
+  skill_ref=".claude/hooks/session-handoff.sh"
 fi
 
 mkdir -p "$target/hooks" "$target/skills/fresh-session"
 cp "$here/hooks/session-handoff.sh" "$target/hooks/session-handoff.sh"
 chmod +x "$target/hooks/session-handoff.sh"
-cp "$here/skills/fresh-session/SKILL.md" "$target/skills/fresh-session/SKILL.md"
+# The skill names the script by the plugin's path; point it at the copied script instead.
+sed "s|\${CLAUDE_PLUGIN_ROOT}/hooks/session-handoff.sh|$skill_ref|g" \
+  "$here/skills/fresh-session/SKILL.md" >"$target/skills/fresh-session/SKILL.md"
 
 settings="$target/$settings_name"
 [ -f "$settings" ] && cp "$settings" "$settings.bak"
