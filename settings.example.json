@@ -1,0 +1,19 @@
+{
+  "hooks": {
+    "Stop": [
+      {
+        "hooks": [
+          { "type": "command", "command": "bash \"$HOME/.claude/hooks/session-handoff.sh\" stop-hook" }
+        ]
+      }
+    ],
+    "SessionStart": [
+      {
+        "matcher": "clear",
+        "hooks": [
+          { "type": "command", "command": "bash \"$HOME/.claude/hooks/session-handoff.sh\" clear-hook" }
+        ]
+      }
+    ]
+  }
+}
