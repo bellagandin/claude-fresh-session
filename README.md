@@ -63,3 +63,7 @@ Handoffs live in `<project>/.claude/handoff/` (it gets its own `.gitignore`), or
 - Typing into the pane is a workaround, not a Claude Code feature: if you type in that pane in the 1.5 seconds after Claude's turn ends, the two can mix.
 - `clear` is only automatic in tmux and iTerm2.
 - The handoff is only as good as what Claude writes; the next session treats it as claims to check.
+
+## License and security
+
+[MIT](LICENSE). To report a security problem, see [SECURITY.md](SECURITY.md).
