@@ -2,11 +2,30 @@
 
 Start over with a fresh context from inside a [Claude Code](https://code.claude.com) session, without losing the thread.
 
-Long sessions get slow and expensive, because every turn re-reads the whole conversation. `/clear` fixes that but forgets everything, and Claude can't run `/clear` or open a new session by itself. `/fresh-session` makes Claude write a short handoff (what's done, what's open, where to look, the next step) and then:
+Long sessions get slow and expensive, because every turn re-reads the whole conversation. `/clear` fixes that but forgets everything, and Claude can't run `/clear` or open a new session by itself. This plugin has Claude write a short handoff (what's done, what's open, where to look, the next step) and then start over from it, in one of two ways:
 
-- **`/fresh-session`** or **`/fresh-session clear`**: clears this session and carries on from the handoff. In tmux and iTerm2 this happens by itself when Claude's turn ends. In other terminals you type `/clear` and the handoff still loads.
-- **`/fresh-session tab <name>`**: keeps this session and opens a new terminal tab running `claude -n <name>`, whose first prompt points at the handoff.
-- **`/hand-off-to-new-session <name>`**: the same new-tab handoff as its own skill. Claude picks it when you ask to continue in a new session, and it needs no hooks, so it also works as a plain skill without the plugin.
+| You want to | Type | What happens |
+|---|---|---|
+| Keep going in **this** session with an empty context | `/fresh-session` (or `/fresh-session clear`) | This session clears and carries on from the handoff. In tmux and iTerm2 that happens by itself when Claude's turn ends. In other terminals you type `/clear` and the handoff still loads. |
+| Keep this chat and continue in a **new** session | `/hand-off-to-new-session <name>` | A new terminal tab opens running `claude -n <name>`, whose first prompt points at the handoff. Needs no hooks, so it also works as a plain skill without the plugin. |
+
+You don't have to type the command: asking "clear the context but keep going" or "hand this off to a new session in a new tab" works too. `/fresh-session tab <name>` is the same as `/hand-off-to-new-session <name>`.
+
+### What it looks like
+
+In tmux, after a long session:
+
+1. You type `/fresh-session`.
+2. Claude writes the handoff, says `/clear` will run when its turn ends, and stops.
+3. `/clear` runs by itself, and the new chat opens with the handoff and a "continue from the handoff" prompt, so Claude picks up the next step.
+
+## Requirements
+
+- macOS or Linux, with bash and the `claude` command on your `PATH`. The scripts are bash, so native Windows isn't supported.
+- For the automatic `/clear`: tmux, or iTerm2 on macOS. Elsewhere you type `/clear` yourself.
+- python3, only for `install.sh`.
+
+Tested so far in tmux on Linux. iTerm2 and the other terminals in the [tab table](#how-it-works) follow their documented commands but haven't been tried yet; if one doesn't work for you, please [open an issue](https://github.com/bellagandin/claude-fresh-session/issues).
 
 ## Install
 
@@ -17,7 +36,14 @@ As a Claude Code plugin (recommended), in any Claude Code session:
 /plugin install fresh-session@fresh-session
 ```
 
-Then restart Claude Code so the two hooks load, and type `/fresh-session`.
+Or from your shell:
+
+```bash
+claude plugin marketplace add bellagandin/claude-fresh-session
+claude plugin install fresh-session@fresh-session
+```
+
+The plugin brings two hooks. If the install summary doesn't say `Plugin is now active.`, run `/reload-plugins` or start a new session so they load, then type `/fresh-session`. If another command already uses a short name, the plugin's skills also answer to `/fresh-session:fresh-session` and `/fresh-session:hand-off-to-new-session`.
 
 Without the plugin system, copy the files into `~/.claude` instead:
 
@@ -28,19 +54,30 @@ cd claude-fresh-session
 ./install.sh --project ~/code/app # or for one project, in its .claude/
 ```
 
-`install.sh` copies `skills/fresh-session/SKILL.md` and `hooks/session-handoff.sh`, and adds two hooks to `settings.json` (keeping a `settings.json.bak`). To do it by hand, copy the two files and merge [`settings.example.json`](settings.example.json) into `~/.claude/settings.json`. Use one way, not both.
-
-Requires bash, python3 (for `install.sh` only) and the `claude` command on your `PATH`.
+`install.sh` copies both skills (`fresh-session` and `hand-off-to-new-session`) and `hooks/session-handoff.sh`, and adds two hooks to `settings.json`, saving the previous file as `settings.json.bak`. Running it again updates the files without adding the hooks twice. To do it by hand, copy those files and merge [`settings.example.json`](settings.example.json) into `~/.claude/settings.json`. Use the plugin or `install.sh`, not both, or you get two copies of each skill and hook.
 
 ### Just the new-session skill, no plugin or hooks
 
-`hand-off-to-new-session` is self-contained, so you can copy its folder alone:
+`hand-off-to-new-session` is self-contained, so you can copy its folder alone, from the cloned repository:
 
 ```bash
 cp -r skills/hand-off-to-new-session ~/.claude/skills/
 ```
 
 That gives you the new-tab handoff. Clearing the same session (`/fresh-session`) still needs the plugin or `install.sh`: it relies on a Stop hook and a SessionStart hook that keep working across `/clear`, and hooks declared inside a skill are removed when `/clear` runs ([hooks reference](https://code.claude.com/docs/en/hooks)).
+
+## Uninstall
+
+Plugin:
+
+```
+/plugin uninstall fresh-session@fresh-session
+/plugin marketplace remove fresh-session
+```
+
+`install.sh`: delete `skills/fresh-session/`, `skills/hand-off-to-new-session/` and `hooks/session-handoff.sh` from `~/.claude` (or the project's `.claude/`), and remove the two hook entries that run `session-handoff.sh` from that `settings.json`. Don't restore `settings.json.bak` blindly: a second run of `install.sh` overwrites it with the already-edited file.
+
+Either way, handoffs you already wrote stay in `<project>/.claude/handoff/` until you delete that folder.
 
 ## How it works
 
@@ -52,7 +89,7 @@ Claude Code has no tool, skill or hook output that runs `/clear` or starts a ses
 
 Without tmux or iTerm2 there's nothing to type into the pane, so step 2 is yours: type `/clear` within 60 minutes and step 3 still runs.
 
-For `tab`, the script writes a small launcher and opens it in a new tab or window:
+For a new session, the script writes a small launcher and opens it in a new tab or window:
 
 | Terminal | Opens |
 |---|---|
@@ -62,15 +99,18 @@ For `tab`, the script writes a small launcher and opens it in a new tab or windo
 | kitty | new tab (needs `allow_remote_control`) |
 | Ghostty | new window |
 | Terminal.app, VS Code, Cursor, others on macOS | new Terminal.app window |
-| GNOME Terminal | new tab |
+| other terminals on Linux, when `gnome-terminal` is installed | new GNOME Terminal tab |
 | anything else | prints the command to run |
 
 ## Options
+
+You can run the scripts yourself from a shell. They're in the cloned repository, or in `~/.claude/hooks/` and `~/.claude/skills/hand-off-to-new-session/scripts/` after `install.sh`:
 
 ```bash
 session-handoff.sh clear [--stdin] [--manual] [--no-continue]
 session-handoff.sh tab   [--stdin] [--name <name>] [--prompt <text>] [--no-handoff] [-- <claude args>]
 session-handoff.sh path        # where the handoff file goes
+new-session.sh [--stdin] [--name <name>] [--prompt <text>] [--no-handoff] [-- <claude args>]
 ```
 
 - `--no-continue`: clear, load the handoff, and wait for your prompt instead of continuing.
@@ -80,6 +120,13 @@ session-handoff.sh path        # where the handoff file goes
 
 Handoffs live in `<project>/.claude/handoff/` (it gets its own `.gitignore`), or in `$CLAUDE_HANDOFF_DIR`. Loaded handoffs move to `used/`.
 
+## Troubleshooting
+
+- **`/clear` didn't run by itself:** that's expected outside tmux and iTerm2, so type `/clear` within 60 minutes. In tmux or iTerm2, run `/hooks` and check that the Stop and SessionStart hooks from this plugin are listed; if not, run `/reload-plugins` or start a new session.
+- **macOS asks whether your terminal may control iTerm2 or Terminal:** allow it, because that's how the script types `/clear` or opens the window. You can change it later in System Settings > Privacy & Security > Automation.
+- **The new chat started without the handoff:** the handoff loads only after a `/clear` in the same terminal pane, within 60 minutes. Ask the new chat to read the handoff, which is still waiting in `.claude/handoff/armed/`.
+- **No tab opened:** Claude shows a `bash …launch.sh` line; run it in a new tab yourself. In kitty, turn on `allow_remote_control`.
+
 ## Limits
 
 - Typing into the pane is a workaround, not a Claude Code feature: if you type in that pane in the 1.5 seconds after Claude's turn ends, the two can mix.
@@ -88,13 +135,15 @@ Handoffs live in `<project>/.claude/handoff/` (it gets its own `.gitignore`), or
 
 ## Tests
 
-`evals/` holds six [plugin eval](https://code.claude.com/docs/en/plugin-evals.md) cases that check Claude picks the right skill: two requests that should run `fresh-session`, two that should run `hand-off-to-new-session`, and two that should run neither. The cases allow no Bash, so nothing is typed into a terminal or opened. From the repository root:
+`evals/` holds six [plugin eval](https://code.claude.com/docs/en/plugin-evals) cases that check Claude picks the right skill: two requests that should run `fresh-session`, two that should run `hand-off-to-new-session`, and two that should run neither. The cases allow no Bash, so nothing is typed into a terminal or opened. From the repository root:
 
 ```bash
 claude plugin eval . --ablation none
 ```
 
-Each case runs three times, and every run is a real model call on your account. Add `--runs 1` for a quick pass, or drop `--ablation none` to also run each case without the plugin. Results go to `evals/results/`, which is git-ignored.
+The first run asks you to trust the plugin directory. Each case runs three times, and every run is a real model call on your account. Add `--runs 1` for a quick pass, or drop `--ablation none` to also run each case without the plugin. Results go to `evals/results/`, which is git-ignored.
+
+These evals check only which skill Claude picks. The scripts themselves have no automated tests yet.
 
 ## License and security
 
