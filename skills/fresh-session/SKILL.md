@@ -1,14 +1,14 @@
 ---
 name: fresh-session
-description: Start over with a fresh context without losing the thread. Writes a short handoff, then either runs /clear in this session (by itself in tmux or iTerm2) or opens a new terminal tab with a new Claude Code session that starts from the handoff. Use when a prompt says "/fresh-session [clear|tab] [name]", or asks to "clear and continue", "clear the context but keep going", or "the context is too big, start fresh", or when a long session gets slow, costly in tokens or close to its context limit and the user wants a clean context instead of /compact. To keep this chat and continue in a new tab, prefer hand-off-to-new-session.
+description: Start over with a fresh context without losing the thread. Writes a short handoff, then either runs /clear in this session (by itself in tmux, iTerm2, Ghostty, Terminal.app or kitty) or opens a new terminal tab with a new Claude Code session that starts from the handoff. Use when a prompt says "/fresh-session [clear|tab] [name]", or asks to "clear and continue", "clear the context but keep going", or "the context is too big, start fresh", or when a long session gets slow, costly in tokens or close to its context limit and the user wants a clean context instead of /compact. To keep this chat and continue in a new tab, prefer hand-off-to-new-session.
 ---
 
 # Fresh session
 
 `/fresh-session [clear|tab] [name]`. Default `clear`. Claude Code can't run `/clear` or open a session from a tool, so the bundled `session-handoff.sh` does it from outside: a Stop hook types `/clear` into this terminal once the turn ends, and the SessionStart `clear` hook loads the handoff and types a "continue" prompt.
 
-- `clear`: same terminal, empty context, starts from the handoff. Automatic in tmux and iTerm2; elsewhere the user types `/clear` and the handoff still loads.
-- `tab`: same as the hand-off-to-new-session skill, kept here for `/fresh-session tab`. This chat stays as it is; a new tab (tmux window, iTerm2/WezTerm/kitty tab, Ghostty or Terminal.app window) runs `claude -n <name>` with a first prompt that points at the handoff. Use when the user wants to keep this chat, or work in parallel.
+- `clear`: same terminal, empty context, starts from the handoff. Automatic in tmux, iTerm2, Ghostty 1.3+, Terminal.app and kitty with `listen_on`; elsewhere (Warp too) the user types `/clear` and the handoff still loads.
+- `tab`: same as the hand-off-to-new-session skill, kept here for `/fresh-session tab`. This chat stays as it is; a new tab (tmux window, iTerm2/Ghostty/Warp/WezTerm/kitty tab, Terminal.app window) runs `claude -n <name>` with a first prompt that points at the handoff. Use when the user wants to keep this chat, or work in parallel.
 
 ## Steps
 

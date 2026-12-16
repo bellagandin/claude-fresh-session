@@ -6,7 +6,7 @@ argument-hint: "[name]"
 
 # Hand off to a new session
 
-`/hand-off-to-new-session [name]`. This chat stays open; a new terminal tab (tmux window, iTerm2/WezTerm/kitty/GNOME Terminal tab, Ghostty or Terminal.app window) starts a new Claude Code session in the same folder with an empty context and a first prompt that points at the handoff. It needs no hooks, so it works as a plain skill or inside the fresh-session plugin.
+`/hand-off-to-new-session [name]`. This chat stays open; a new terminal tab (tmux window, iTerm2/Ghostty/Warp/WezTerm/kitty/GNOME Terminal tab, Terminal.app window) starts a new Claude Code session in the same folder with an empty context and a first prompt that points at the handoff. It needs no hooks, so it works as a plain skill or inside the fresh-session plugin.
 
 ## Steps
 
