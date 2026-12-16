@@ -6,7 +6,7 @@ Long sessions get slow and expensive, because every turn re-reads the whole conv
 
 | You want to | Type | What happens |
 |---|---|---|
-| Keep going in **this** session with an empty context | `/fresh-session` (or `/fresh-session clear`) | This session clears and carries on from the handoff. In tmux and iTerm2 that happens by itself when Claude's turn ends. In other terminals you type `/clear` and the handoff still loads. |
+| Keep going in **this** session with an empty context | `/fresh-session` (or `/fresh-session clear`) | This session clears and carries on from the handoff. In tmux, iTerm2, Ghostty, Terminal.app and kitty that happens by itself when Claude's turn ends. In other terminals, Warp included, you type `/clear` and the handoff still loads. |
 | Keep this chat and continue in a **new** session | `/hand-off-to-new-session <name>` | A new terminal tab opens running `claude -n <name>`, whose first prompt points at the handoff. Needs no hooks, so it also works as a plain skill without the plugin. |
 
 You don't have to type the command: asking "clear the context but keep going" or "hand this off to a new session in a new tab" works too. `/fresh-session tab <name>` is the same as `/hand-off-to-new-session <name>`.
@@ -22,10 +22,10 @@ In tmux, after a long session:
 ## Requirements
 
 - macOS or Linux, with bash and the `claude` command on your `PATH`. The scripts are bash, so native Windows isn't supported.
-- For the automatic `/clear`: tmux, or iTerm2 on macOS. Elsewhere you type `/clear` yourself.
+- For the automatic `/clear`: tmux, or on macOS iTerm2, Ghostty 1.3 or later, Terminal.app, or kitty with remote control on. Elsewhere you type `/clear` yourself. See the [terminal table](#terminals).
 - python3, only for `install.sh`.
 
-Tested so far in tmux on Linux. iTerm2 and the other terminals in the [tab table](#how-it-works) follow their documented commands but haven't been tried yet; if one doesn't work for you, please [open an issue](https://github.com/bellagandin/claude-fresh-session/issues).
+Tested so far in tmux on Linux. The other terminals in the [terminal table](#terminals) follow their documented commands and pass `tests/terminals.sh`, which runs the scripts against stand-ins for each terminal's commands, but haven't been tried in the real app yet. If one doesn't work for you, please [open an issue](https://github.com/bellagandin/claude-fresh-session/issues).
 
 ## Install
 
@@ -77,30 +77,46 @@ Plugin:
 
 `install.sh`: delete `skills/fresh-session/`, `skills/hand-off-to-new-session/` and `hooks/session-handoff.sh` from `~/.claude` (or the project's `.claude/`), and remove the two hook entries that run `session-handoff.sh` from that `settings.json`. Or, if you haven't changed `settings.json` since installing, put back `settings.json.bak`, the file as it was before the first install. If there's no `.bak`, there was no `settings.json` before.
 
-Either way, handoffs you already wrote stay in `<project>/.claude/handoff/` until you delete that folder.
+Either way, handoffs you already wrote stay in `<project>/.claude/handoff/` until you delete that folder. If you used it in Warp, also delete `~/.warp/tab_configs/claude_fresh_session.toml`.
 
 ## How it works
 
 Claude Code has no tool, skill or hook output that runs `/clear` or starts a session ([hooks reference](https://code.claude.com/docs/en/hooks)), so `hooks/session-handoff.sh` does it from outside:
 
 1. The skill runs `session-handoff.sh clear --stdin` with the handoff. The script saves it and arms a `/clear` for this terminal pane.
-2. When Claude's turn ends, the **Stop** hook types `/clear` into the same pane: `tmux send-keys` in tmux, AppleScript `write text` in iTerm2. It only fires for the Claude process that armed it, so a headless `claude -p` started from the same pane can't trigger it.
+2. When Claude's turn ends, the **Stop** hook types `/clear` into the same pane: `tmux send-keys` in tmux, AppleScript in iTerm2, Ghostty and Terminal.app, and remote control (`kitten @ send-text`) in kitty. It only fires for the Claude process that armed it, so a headless `claude -p` started from the same pane can't trigger it.
 3. The **SessionStart** hook with matcher `clear` prints the handoff, which Claude Code adds to the fresh context, then types a short "continue from the handoff" prompt.
 
-Without tmux or iTerm2 there's nothing to type into the pane, so step 2 is yours: type `/clear` within 60 minutes and step 3 still runs.
+In a terminal without a way in, like Warp, there's nothing to type into the pane, so step 2 is yours: type `/clear` within 60 minutes and step 3 still runs.
 
-For a new session, the script writes a small launcher and opens it in a new tab or window:
+For a new session, the script writes a small launcher and opens it in a new tab or window.
 
-| Terminal | Opens |
-|---|---|
-| tmux (any terminal) | new tmux window |
-| iTerm2 | new tab |
-| WezTerm | new tab (`wezterm cli spawn`) |
-| kitty | new tab (needs `allow_remote_control`) |
-| Ghostty | new window |
-| Terminal.app, VS Code, Cursor, others on macOS | new Terminal.app window |
-| other terminals on Linux, when `gnome-terminal` is installed | new GNOME Terminal tab |
-| anything else | prints the command to run |
+### Terminals
+
+| Terminal | `/clear` typed for you | New session opens in | Tested |
+|---|---|---|---|
+| tmux (inside any terminal) | yes, `tmux send-keys` | new tmux window | yes, on Linux |
+| iTerm2 | yes, AppleScript | new tab | not yet |
+| Ghostty 1.3 or later, macOS | yes, AppleScript | new tab | not yet |
+| Ghostty before 1.3, or on Linux | no, you type it | new window | not yet |
+| Terminal.app | yes, AppleScript `do script` | new window (Terminal.app can't open a tab from a script) | not yet |
+| Warp | no, Warp has no way in for a script, so you type it | new tab, through a Warp Tab Config | not yet |
+| kitty | yes, with `allow_remote_control` and `listen_on` set | new tab (needs `allow_remote_control`) | not yet |
+| WezTerm | no, you type it | new tab (`wezterm cli spawn`) | not yet |
+| VS Code, Cursor, others on macOS | no, you type it | new Terminal.app window | not yet |
+| other terminals on Linux, when `gnome-terminal` is installed | no, you type it | new GNOME Terminal tab | not yet |
+| anything else | no, you type it | prints the command to run | |
+
+How the plugin finds the pane: tmux, iTerm2 and kitty tell it through environment variables. Terminal.app is matched by the tab's tty. Ghostty has no such variable, so when you run `/fresh-session` the plugin picks the focused Ghostty terminal if it's in this project's folder, or else the only Ghostty terminal in that folder; if it can't tell, `/clear` is yours to type.
+
+For kitty, add these to `kitty.conf` and restart kitty:
+
+```
+allow_remote_control yes
+listen_on unix:/tmp/kitty
+```
+
+`listen_on` matters for `/clear`: without it kitty answers over the terminal itself, and its answer would land in Claude Code's input, so the plugin leaves `/clear` to you.
 
 ## Options
 
@@ -122,15 +138,17 @@ Handoffs live in `<project>/.claude/handoff/` (it gets its own `.gitignore`), or
 
 ## Troubleshooting
 
-- **`/clear` didn't run by itself:** that's expected outside tmux and iTerm2, so type `/clear` within 60 minutes. In tmux or iTerm2, run `/hooks` and check that the Stop and SessionStart hooks from this plugin are listed; if not, run `/reload-plugins` or start a new session.
-- **macOS asks whether your terminal may control iTerm2 or Terminal:** allow it, because that's how the script types `/clear` or opens the window. You can change it later in System Settings > Privacy & Security > Automation.
+- **`/clear` didn't run by itself:** that's expected in the terminals the [table](#terminals) marks "no", so type `/clear` within 60 minutes. In Ghostty, check that you have 1.3 or later. In kitty, check `listen_on`. Otherwise run `/hooks` and check that the Stop and SessionStart hooks from this plugin are listed; if not, run `/reload-plugins` or start a new session.
+- **macOS asks whether your terminal may control iTerm2, Ghostty or Terminal:** allow it, because that's how the script types `/clear` or opens the window. You can change it later in System Settings > Privacy & Security > Automation.
 - **The new chat started without the handoff:** the handoff loads only after a `/clear` in the same terminal pane, within 60 minutes. Ask the new chat to read the handoff, which is still waiting in `.claude/handoff/armed/`.
 - **No tab opened:** Claude shows a `bash …launch.sh` line; run it in a new tab yourself. In kitty, turn on `allow_remote_control`.
+- **Warp shows a "Claude handoff" Tab Config:** that's the file the plugin uses to open a tab in Warp, `~/.warp/tab_configs/claude_fresh_session.toml`. It's rewritten for each new session, and you can delete it any time.
 
 ## Limits
 
 - Typing into the pane is a workaround, not a Claude Code feature: if you type in that pane in the 1.5 seconds after Claude's turn ends, the two can mix.
-- `clear` is only automatic in tmux and iTerm2.
+- `clear` is only automatic in the terminals the [table](#terminals) marks "yes".
+- Terminal.app's `do script` sends the text and Return together, and Ghostty's `input text` pastes, so a terminal that handles pasted text differently might need a Return from you. Neither has been tried yet.
 - The handoff is only as good as what Claude writes; the next session treats it as claims to check.
 
 ## Tests
@@ -143,7 +161,7 @@ claude plugin eval . --ablation none
 
 The first run asks you to trust the plugin directory. Each case runs three times, and every run is a real model call on your account. Add `--runs 1` for a quick pass, or drop `--ablation none` to also run each case without the plugin. Results go to `evals/results/`, which is git-ignored.
 
-These evals check only which skill Claude picks. The scripts themselves have no automated tests yet.
+These evals check only which skill Claude picks. For the scripts, `bash tests/terminals.sh` runs them against stand-ins for `osascript`, `kitten`, `tmux`, `open` and friends, and checks what each terminal would be sent. It runs on Linux or macOS and touches no real terminal, so it can't tell whether a real terminal accepts what it's sent.
 
 ## License and security
 

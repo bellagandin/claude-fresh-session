@@ -3,8 +3,8 @@
 #
 # Needs no hooks, so it works as a plain skill (copied into ~/.claude/skills) as well as inside the fresh-session
 # plugin. It saves the handoff, then opens a new tab in the same folder running `claude -n <name> "<prompt>"`, the
-# prompt pointing at the handoff (tmux, iTerm2, WezTerm, kitty, Ghostty, GNOME Terminal; Terminal.app and other macOS
-# terminals get a new window). This chat stays as it is.
+# prompt pointing at the handoff (tmux, iTerm2, Ghostty, Warp, WezTerm, kitty, GNOME Terminal; Terminal.app and other
+# macOS terminals get a new window). This chat stays as it is.
 #
 # Usage (the hand-off-to-new-session skill calls it; you can run it yourself too):
 #   new-session.sh [--stdin] [--name <name>] [--prompt <text>] [--no-handoff] [-- <claude args>]
@@ -24,6 +24,22 @@ handoff="$base/next.md"
 say() { printf '%s\n' "$*"; }
 warn() { printf 'new-session: %s\n' "$*" >&2; }
 q() { printf '%q' "$1"; }
+
+# kitty's remote-control command: kitten (kitty 0.28+) or kitty itself, on PATH or in the macOS app bundle.
+kitty_bin() {
+  local b
+  for b in kitten kitty /Applications/kitty.app/Contents/MacOS/kitten /Applications/kitty.app/Contents/MacOS/kitty; do
+    if command -v "$b" >/dev/null 2>&1; then
+      say "$b"
+      return 0
+    fi
+  done
+}
+# A TOML basic string: backslashes and double quotes escaped.
+toml_str() {
+  local s="${1//\\/\\\\}"
+  printf '"%s"' "${s//\"/\\\"}"
+}
 
 prepare_base() {
   mkdir -p "$base"
@@ -50,11 +66,45 @@ on run argv
 end run
 APPLESCRIPT
       ;;
+    WarpTerminal)
+      # Warp has no way to type into a tab, but a Tab Config can run a command in a new tab. The plugin keeps one,
+      # claude_fresh_session.toml, and rewrites it for each new session.
+      local wdir="$HOME/.warp" scheme=warp
+      if [ ! -d "$wdir" ] && [ -d "$HOME/.warp-preview" ]; then wdir="$HOME/.warp-preview" scheme=warppreview; fi
+      if mkdir -p "$wdir/tab_configs" && {
+        say 'name = "Claude handoff"'
+        say ''
+        say '[[panes]]'
+        say 'id = "main"'
+        say 'type = "terminal"'
+        say "directory = $(toml_str "$dir")"
+        say "commands = [$(toml_str "bash $(q "$launcher")")]"
+      } >"$wdir/tab_configs/claude_fresh_session.toml" &&
+        open "$scheme://tab_config/claude_fresh_session"; then
+        say "Opened a new Warp tab." && return 0
+      fi
+      ;;
     WezTerm)
       wezterm cli spawn --cwd "$dir" -- bash "$launcher" >/dev/null && say "Opened a new WezTerm tab." && return 0
       ;;
     ghostty)
       if [ "$(uname)" = Darwin ]; then
+        # Ghostty 1.3+ opens a tab by AppleScript. The launcher goes in as typed input, so the login shell and its PATH
+        # load first (-e would skip them). Older Ghostty gets a new window.
+        osascript - "$dir" "bash $(q "$launcher")" >/dev/null 2>&1 <<'APPLESCRIPT' && say "Opened a new Ghostty tab." && return 0
+on run argv
+  tell application "Ghostty"
+    set cfg to new surface configuration
+    set initial working directory of cfg to (item 1 of argv)
+    set initial input of cfg to (item 2 of argv) & linefeed
+    if (count of windows) is 0 then
+      new window with configuration cfg
+    else
+      new tab in front window with configuration cfg
+    end if
+  end tell
+end run
+APPLESCRIPT
         open -na Ghostty --args --working-directory="$dir" -e bash "$launcher" && say "Opened a new Ghostty window." && return 0
       else
         nohup ghostty --working-directory="$dir" -e bash "$launcher" >/dev/null 2>&1 &
@@ -62,8 +112,8 @@ APPLESCRIPT
       fi
       ;;
   esac
-  if [ -n "${KITTY_WINDOW_ID:-}" ] && command -v kitty >/dev/null 2>&1; then
-    kitty @ launch --type=tab --cwd "$dir" bash "$launcher" >/dev/null 2>&1 && say "Opened a new kitty tab." && return 0
+  if [ -n "${KITTY_WINDOW_ID:-}" ] && [ -n "$(kitty_bin)" ]; then
+    "$(kitty_bin)" @ launch --type=tab --cwd "$dir" bash "$launcher" >/dev/null 2>&1 && say "Opened a new kitty tab." && return 0
   fi
   if [ "$(uname)" = Darwin ]; then
     osascript - "bash $(q "$launcher")" <<'APPLESCRIPT' && say "Opened a new Terminal window (this terminal can't open a tab from a script)." && return 0

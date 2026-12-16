@@ -3,11 +3,11 @@
 #
 # Claude Code has no tool, skill or hook output that runs /clear or opens a session, so this script does the next
 # best thing: the session writes a short handoff, and either
-#   clear  types /clear into this session's own terminal pane once the turn ends (tmux or iTerm2), then the
-#          SessionStart "clear" hook loads the handoff and types a "continue" prompt. In other terminals you type
-#          /clear yourself and the hook still loads the handoff.
+#   clear  types /clear into this session's own terminal pane once the turn ends (tmux, iTerm2, Ghostty 1.3+,
+#          Terminal.app, kitty with listen_on), then the SessionStart "clear" hook loads the handoff and types a
+#          "continue" prompt. In other terminals (Warp too) you type /clear yourself and the hook still loads it.
 #   tab    opens a new terminal tab in the same folder running `claude -n <name> "<prompt>"`, the prompt pointing at
-#          the handoff (tmux, iTerm2, WezTerm, kitty, Ghostty; Terminal.app and unknown terminals get a new window).
+#          the handoff (tmux, iTerm2, Ghostty, Warp, WezTerm, kitty; Terminal.app and others get a new window).
 #
 # Usage (the fresh-session skill calls it; you can run it yourself too):
 #   session-handoff.sh clear [--stdin] [--manual] [--no-continue]
@@ -40,9 +40,83 @@ pane_key() {
     say "tmux-${TMUX_PANE#%}"
   elif [ "${TERM_PROGRAM:-}" = "iTerm.app" ] && [ -n "${ITERM_SESSION_ID:-}" ]; then
     say "iterm-${ITERM_SESSION_ID#*:}"
+  elif [ -n "${KITTY_WINDOW_ID:-}" ] && [ -n "${KITTY_LISTEN_ON:-}" ] && [ -n "$(kitty_bin)" ]; then
+    # Only through kitty's socket (listen_on): over the tty, kitty's reply would land in Claude Code's input.
+    say "kitty-${KITTY_WINDOW_ID}"
+  elif [ "$(uname)" = Darwin ] && [ "${TERM_PROGRAM:-}" = ghostty ] && [ -n "$(claude_tty)" ]; then
+    say "ghostty-$(claude_tty)"
+  elif [ "$(uname)" = Darwin ] && [ "${TERM_PROGRAM:-}" = Apple_Terminal ] && [ -n "$(claude_tty)" ]; then
+    say "terminal-$(claude_tty)"
   else
     say "manual"
   fi
+}
+
+# kitty's remote-control command: kitten (kitty 0.28+) or kitty itself, on PATH or in the macOS app bundle.
+kitty_bin() {
+  local b
+  for b in kitten kitty /Applications/kitty.app/Contents/MacOS/kitten /Applications/kitty.app/Contents/MacOS/kitty; do
+    if command -v "$b" >/dev/null 2>&1; then
+      say "$b"
+      return 0
+    fi
+  done
+}
+
+# The terminal device of the Claude Code process (ttys003 on macOS), or nothing when there is none.
+claude_tty() {
+  local pid t
+  pid=$(claude_pid)
+  t=$(ps -o tty= -p "${pid:-$$}" 2>/dev/null | tr -d ' ')
+  case "$t" in "" | "?" | "??") return 0 ;; esac
+  say "${t//\//-}"
+}
+
+# Ghostty (1.3+) has no environment variable for its terminal, so ask it which terminal runs in this folder: the
+# focused one if its folder matches, else the only one with that folder. Prints the terminal's id, or nothing.
+ghostty_terminal_id() {
+  local listing want kind id wd focused="" match="" count=0
+  listing=$(osascript - 2>/dev/null <<"APPLESCRIPT"
+set sep to character id 9
+set out to ""
+tell application "Ghostty"
+  try
+    set ft to focused terminal of selected tab of front window
+    set out to out & "focused" & sep & (id of ft as text) & sep & (working directory of ft as text) & linefeed
+  end try
+  repeat with t in terminals
+    try
+      set out to out & "any" & sep & (id of t as text) & sep & (working directory of t as text) & linefeed
+    end try
+  end repeat
+end tell
+return out
+APPLESCRIPT
+  ) || return 0
+  want=$(norm_dir "$dir")
+  while IFS=$'\t' read -r kind id wd; do
+    [ -n "$id" ] || continue
+    [ "$(norm_dir "$wd")" = "$want" ] || continue
+    if [ "$kind" = focused ]; then
+      focused="$id"
+    else
+      match="$id"
+      count=$((count + 1))
+    fi
+  done <<<"$listing"
+  if [ -n "$focused" ]; then
+    say "$focused"
+  elif [ "$count" = 1 ]; then
+    say "$match"
+  fi
+}
+
+# A folder as Ghostty may report it (file:// URL, trailing slash) in plain form.
+norm_dir() {
+  local d="${1#file://}"
+  d="${d#localhost}"
+  d="${d%/}"
+  say "${d:-/}"
 }
 
 # Type text into the pane named by key, then press Return. Runs detached, so the caller can exit at once.
@@ -75,6 +149,52 @@ on run argv
   end tell
 end run
 APPLESCRIPT' _ "$delay" "${key#iterm-}" "$text" >/dev/null 2>&1 &
+      ;;
+    kitty-*)
+      # send-text reads Python-style escapes, so backslashes in the text are doubled and \r is Return.
+      nohup bash -c 'sleep "$1"; "$2" @ send-text --match "id:$3" -- "$4"; sleep 0.4; "$2" @ send-text --match "id:$3" -- "\r"' \
+        _ "$delay" "$(kitty_bin)" "${key#kitty-}" "${text//\\/\\\\}" >/dev/null 2>&1 &
+      ;;
+    ghostty-*)
+      local target
+      target=$(cat "$armed/$key.target" 2>/dev/null)
+      [ -n "$target" ] || return 1
+      # input text pastes, so Return goes separately as a key press.
+      nohup bash -c 'sleep "$1"; osascript - "$2" "$3" <<"APPLESCRIPT"
+on run argv
+  set targetId to item 1 of argv
+  set theText to item 2 of argv
+  tell application "Ghostty"
+    repeat with t in terminals
+      if (id of t as text) is targetId then
+        input text theText to t
+        delay 0.4
+        send key "enter" to t
+        return
+      end if
+    end repeat
+  end tell
+end run
+APPLESCRIPT' _ "$delay" "$target" "$text" >/dev/null 2>&1 &
+      ;;
+    terminal-*)
+      # Terminal.app's do script types the text and a Return into the tab whose tty matches.
+      nohup bash -c 'sleep "$1"; osascript - "$2" "$3" <<"APPLESCRIPT"
+on run argv
+  set targetTty to item 1 of argv
+  set theText to item 2 of argv
+  tell application "Terminal"
+    repeat with w in windows
+      repeat with t in tabs of w
+        if tty of t is targetTty then
+          do script theText in t
+          return
+        end if
+      end repeat
+    end repeat
+  end tell
+end run
+APPLESCRIPT' _ "$delay" "/dev/${key#terminal-}" "$text" >/dev/null 2>&1 &
       ;;
     *) return 1 ;;
   esac
@@ -125,10 +245,19 @@ cmd_clear() {
     shift
   done
   need_handoff "$from_stdin"
-  local key
+  local key target
   key=$(pane_key)
   [ "$manual" = 1 ] && key=manual
   mkdir -p "$armed"
+  if [ "${key%%-*}" = ghostty ]; then
+    target=$(ghostty_terminal_id)
+    if [ -n "$target" ]; then
+      printf '%s\n' "$target" >"$armed/$key.target"
+    else
+      warn "couldn't tell which Ghostty terminal this is (Ghostty 1.3 or later is needed), so /clear is yours to type."
+      key=manual
+    fi
+  fi
   mv "$handoff" "$armed/$key.md"
   if [ "$key" = manual ]; then
     : >"$armed/$key.manual"
@@ -184,10 +313,16 @@ cmd_clear_hook() {
     rm -f "$armed/$key.continue"
     type_later "$key" 2 "$continue_prompt" || true
   fi
+  rm -f "$armed/$key.target"
   exit 0
 }
 
 q() { printf '%q' "$1"; }
+# A TOML basic string: backslashes and double quotes escaped.
+toml_str() {
+  local s="${1//\\/\\\\}"
+  printf '"%s"' "${s//\"/\\\"}"
+}
 
 # Open a new tab (or window) in the terminal this session runs in, running the launcher script.
 open_tab() { # launcher name
@@ -209,11 +344,45 @@ on run argv
 end run
 APPLESCRIPT
       ;;
+    WarpTerminal)
+      # Warp has no way to type into a tab, but a Tab Config can run a command in a new tab. The plugin keeps one,
+      # claude_fresh_session.toml, and rewrites it for each new session.
+      local wdir="$HOME/.warp" scheme=warp
+      if [ ! -d "$wdir" ] && [ -d "$HOME/.warp-preview" ]; then wdir="$HOME/.warp-preview" scheme=warppreview; fi
+      if mkdir -p "$wdir/tab_configs" && {
+        say 'name = "Claude handoff"'
+        say ''
+        say '[[panes]]'
+        say 'id = "main"'
+        say 'type = "terminal"'
+        say "directory = $(toml_str "$dir")"
+        say "commands = [$(toml_str "bash $(q "$launcher")")]"
+      } >"$wdir/tab_configs/claude_fresh_session.toml" &&
+        open "$scheme://tab_config/claude_fresh_session"; then
+        say "Opened a new Warp tab." && return 0
+      fi
+      ;;
     WezTerm)
       wezterm cli spawn --cwd "$dir" -- bash "$launcher" >/dev/null && say "Opened a new WezTerm tab." && return 0
       ;;
     ghostty)
       if [ "$(uname)" = Darwin ]; then
+        # Ghostty 1.3+ opens a tab by AppleScript. The launcher goes in as typed input, so the login shell and its PATH
+        # load first (-e would skip them). Older Ghostty gets a new window.
+        osascript - "$dir" "bash $(q "$launcher")" >/dev/null 2>&1 <<'APPLESCRIPT' && say "Opened a new Ghostty tab." && return 0
+on run argv
+  tell application "Ghostty"
+    set cfg to new surface configuration
+    set initial working directory of cfg to (item 1 of argv)
+    set initial input of cfg to (item 2 of argv) & linefeed
+    if (count of windows) is 0 then
+      new window with configuration cfg
+    else
+      new tab in front window with configuration cfg
+    end if
+  end tell
+end run
+APPLESCRIPT
         open -na Ghostty --args --working-directory="$dir" -e bash "$launcher" && say "Opened a new Ghostty window." && return 0
       else
         nohup ghostty --working-directory="$dir" -e bash "$launcher" >/dev/null 2>&1 &
@@ -221,8 +390,8 @@ APPLESCRIPT
       fi
       ;;
   esac
-  if [ -n "${KITTY_WINDOW_ID:-}" ] && command -v kitty >/dev/null 2>&1; then
-    kitty @ launch --type=tab --cwd "$dir" bash "$launcher" >/dev/null 2>&1 && say "Opened a new kitty tab." && return 0
+  if [ -n "${KITTY_WINDOW_ID:-}" ] && [ -n "$(kitty_bin)" ]; then
+    "$(kitty_bin)" @ launch --type=tab --cwd "$dir" bash "$launcher" >/dev/null 2>&1 && say "Opened a new kitty tab." && return 0
   fi
   if [ "$(uname)" = Darwin ]; then
     osascript - "bash $(q "$launcher")" <<'APPLESCRIPT' && say "Opened a new Terminal window (this terminal can't open a tab from a script)." && return 0
