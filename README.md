@@ -54,7 +54,7 @@ cd claude-fresh-session
 ./install.sh --project ~/code/app # or for one project, in its .claude/
 ```
 
-`install.sh` copies both skills (`fresh-session` and `hand-off-to-new-session`) and `hooks/session-handoff.sh`, and adds two hooks to `settings.json`, saving the previous file as `settings.json.bak`. Running it again updates the files without adding the hooks twice. To do it by hand, copy those files and merge [`settings.example.json`](settings.example.json) into `~/.claude/settings.json`. Use the plugin or `install.sh`, not both, or you get two copies of each skill and hook.
+`install.sh` copies both skills (`fresh-session` and `hand-off-to-new-session`) and `hooks/session-handoff.sh`, and adds two hooks to `settings.json`. The first run saves your original as `settings.json.bak`, and later runs keep that backup. Running it again updates the files without adding the hooks twice. To do it by hand, copy those files and merge [`settings.example.json`](settings.example.json) into `~/.claude/settings.json`. Use the plugin or `install.sh`, not both, or you get two copies of each skill and hook.
 
 ### Just the new-session skill, no plugin or hooks
 
@@ -75,7 +75,7 @@ Plugin:
 /plugin marketplace remove fresh-session
 ```
 
-`install.sh`: delete `skills/fresh-session/`, `skills/hand-off-to-new-session/` and `hooks/session-handoff.sh` from `~/.claude` (or the project's `.claude/`), and remove the two hook entries that run `session-handoff.sh` from that `settings.json`. Don't restore `settings.json.bak` blindly: a second run of `install.sh` overwrites it with the already-edited file.
+`install.sh`: delete `skills/fresh-session/`, `skills/hand-off-to-new-session/` and `hooks/session-handoff.sh` from `~/.claude` (or the project's `.claude/`), and remove the two hook entries that run `session-handoff.sh` from that `settings.json`. Or, if you haven't changed `settings.json` since installing, put back `settings.json.bak`, the file as it was before the first install. If there's no `.bak`, there was no `settings.json` before.
 
 Either way, handoffs you already wrote stay in `<project>/.claude/handoff/` until you delete that folder.
 
