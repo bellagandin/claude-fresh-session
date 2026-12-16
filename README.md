@@ -9,6 +9,17 @@ Long sessions get slow and expensive, because every turn re-reads the whole conv
 
 ## Install
 
+As a Claude Code plugin (recommended), in any Claude Code session:
+
+```
+/plugin marketplace add bellagandin/claude-fresh-session
+/plugin install fresh-session@fresh-session
+```
+
+Then restart Claude Code so the two hooks load, and type `/fresh-session`.
+
+Without the plugin system, copy the files into `~/.claude` instead:
+
 ```bash
 git clone https://github.com/bellagandin/claude-fresh-session.git
 cd claude-fresh-session
@@ -16,9 +27,9 @@ cd claude-fresh-session
 ./install.sh --project ~/code/app # or for one project, in its .claude/
 ```
 
-`install.sh` copies `skills/fresh-session/SKILL.md` and `hooks/session-handoff.sh`, and adds two hooks to `settings.json` (keeping a `settings.json.bak`). Restart Claude Code afterwards. To install by hand, copy the two files and merge [`settings.example.json`](settings.example.json) into `~/.claude/settings.json`.
+`install.sh` copies `skills/fresh-session/SKILL.md` and `hooks/session-handoff.sh`, and adds two hooks to `settings.json` (keeping a `settings.json.bak`). To do it by hand, copy the two files and merge [`settings.example.json`](settings.example.json) into `~/.claude/settings.json`. Use one way, not both.
 
-Requires bash, python3 (for the installer only) and the `claude` command on your `PATH`.
+Requires bash, python3 (for `install.sh` only) and the `claude` command on your `PATH`.
 
 ## How it works
 

@@ -1,0 +1,15 @@
+{
+  "name": "fresh-session",
+  "description": "Fresh Session: clear and continue, or open a new tab, with a handoff for Claude Code.",
+  "owner": {
+    "name": "bellagandin",
+    "url": "https://github.com/bellagandin"
+  },
+  "plugins": [
+    {
+      "name": "fresh-session",
+      "source": "./",
+      "description": "Run /clear and continue from a handoff, or open a new terminal tab with a new Claude Code session that starts from it."
+    }
+  ]
+}
