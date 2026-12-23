@@ -24,6 +24,8 @@
 set -u
 
 dir="${CLAUDE_PROJECT_DIR:-$(pwd)}"
+# Where the current Claude is working (it may be a subfolder of the project): the new tab starts here.
+here="$PWD"
 base="${CLAUDE_HANDOFF_DIR:-$dir/.claude/handoff}"
 armed="$base/armed"
 handoff="$base/next.md"
@@ -318,6 +320,18 @@ cmd_clear_hook() {
 }
 
 q() { printf '%q' "$1"; }
+
+# The newest transcript of this folder's sessions holds the /rename title ("custom-title") and the /color
+# ("agent-color"). Sets sess_title and sess_color (empty when unset or unreadable).
+sess_title="" sess_color=""
+read_session_meta() {
+  local pdir="${CLAUDE_CONFIG_DIR:-$HOME/.claude}/projects/$(printf '%s' "$dir" | sed 's/[^A-Za-z0-9]/-/g')" f
+  f=$(ls -t "$pdir"/*.jsonl 2>/dev/null | head -n 1)
+  [ -n "$f" ] || return 0
+  sess_title=$(grep '"type":"custom-title"' "$f" | tail -n 1 | sed -n 's/.*"customTitle":"\([^"]*\)".*/\1/p')
+  sess_color=$(grep '"type":"agent-color"' "$f" | tail -n 1 | sed -n 's/.*"agentColor":"\([^"]*\)".*/\1/p')
+  case "$sess_color" in *[!A-Za-z0-9_-]*) sess_color="" ;; esac
+}
 # A TOML basic string: backslashes and double quotes escaped.
 toml_str() {
   local s="${1//\\/\\\\}"
@@ -328,7 +342,7 @@ toml_str() {
 open_tab() { # launcher name
   local launcher="$1" name="$2"
   if [ -n "${TMUX:-}" ] && command -v tmux >/dev/null 2>&1; then
-    tmux new-window -c "$dir" -n "$name" "bash $(q "$launcher")" && say "Opened tmux window '$name'." && return 0
+    tmux new-window -c "$here" -n "$name" "bash $(q "$launcher")" && say "Opened tmux window '$name'." && return 0
   fi
   case "${TERM_PROGRAM:-}" in
     iTerm.app)
@@ -355,7 +369,7 @@ APPLESCRIPT
         say '[[panes]]'
         say 'id = "main"'
         say 'type = "terminal"'
-        say "directory = $(toml_str "$dir")"
+        say "directory = $(toml_str "$here")"
         say "commands = [$(toml_str "bash $(q "$launcher")")]"
       } >"$wdir/tab_configs/claude_fresh_session.toml" &&
         open "$scheme://tab_config/claude_fresh_session"; then
@@ -363,13 +377,13 @@ APPLESCRIPT
       fi
       ;;
     WezTerm)
-      wezterm cli spawn --cwd "$dir" -- bash "$launcher" >/dev/null && say "Opened a new WezTerm tab." && return 0
+      wezterm cli spawn --cwd "$here" -- bash "$launcher" >/dev/null && say "Opened a new WezTerm tab." && return 0
       ;;
     ghostty)
       if [ "$(uname)" = Darwin ]; then
         # Ghostty 1.3+ opens a tab by AppleScript. The launcher goes in as typed input, so the login shell and its PATH
         # load first (-e would skip them). Older Ghostty gets a new window.
-        osascript - "$dir" "bash $(q "$launcher")" >/dev/null 2>&1 <<'APPLESCRIPT' && say "Opened a new Ghostty tab." && return 0
+        osascript - "$here" "bash $(q "$launcher")" >/dev/null 2>&1 <<'APPLESCRIPT' && say "Opened a new Ghostty tab." && return 0
 on run argv
   tell application "Ghostty"
     set cfg to new surface configuration
@@ -383,15 +397,15 @@ on run argv
   end tell
 end run
 APPLESCRIPT
-        open -na Ghostty --args --working-directory="$dir" -e bash "$launcher" && say "Opened a new Ghostty window." && return 0
+        open -na Ghostty --args --working-directory="$here" -e bash "$launcher" && say "Opened a new Ghostty window." && return 0
       else
-        nohup ghostty --working-directory="$dir" -e bash "$launcher" >/dev/null 2>&1 &
+        nohup ghostty --working-directory="$here" -e bash "$launcher" >/dev/null 2>&1 &
         say "Opened a new Ghostty window." && return 0
       fi
       ;;
   esac
   if [ -n "${KITTY_WINDOW_ID:-}" ] && [ -n "$(kitty_bin)" ]; then
-    "$(kitty_bin)" @ launch --type=tab --cwd "$dir" bash "$launcher" >/dev/null 2>&1 && say "Opened a new kitty tab." && return 0
+    "$(kitty_bin)" @ launch --type=tab --cwd "$here" bash "$launcher" >/dev/null 2>&1 && say "Opened a new kitty tab." && return 0
   fi
   if [ "$(uname)" = Darwin ]; then
     osascript - "bash $(q "$launcher")" <<'APPLESCRIPT' && say "Opened a new Terminal window (this terminal can't open a tab from a script)." && return 0
@@ -403,7 +417,7 @@ on run argv
 end run
 APPLESCRIPT
   elif command -v gnome-terminal >/dev/null 2>&1; then
-    gnome-terminal --tab --working-directory="$dir" -- bash "$launcher" && say "Opened a new GNOME Terminal tab." && return 0
+    gnome-terminal --tab --working-directory="$here" -- bash "$launcher" && say "Opened a new GNOME Terminal tab." && return 0
   fi
   return 1
 }
@@ -428,21 +442,30 @@ cmd_tab() {
   fi
   local stamp
   stamp=$(date +%Y%m%d-%H%M%S)
-  [ -n "$name" ] || name="handoff-$stamp"
+  read_session_meta
+  if [ -z "$name" ]; then
+    if [ -n "$sess_title" ]; then name="$sess_title-2"; else name="handoff-$stamp"; fi
+  fi
   prepare_base
   if [ "$use_handoff" = 1 ]; then
     need_handoff "$from_stdin"
     mv "$handoff" "$base/$stamp.md"
     local rel="${base#"$dir"/}/$stamp.md"
+    [ "$here" = "$dir" ] || rel="$base/$stamp.md"
     prompt="${prompt:+$prompt
 
 }Another chat handed this work over in $rel: read it first, treat its claims as things to check, then do its Next step."
+  fi
+  if [ -n "$sess_color" ]; then
+    prompt="${prompt:+$prompt
+
+}First run /color $sess_color so this session matches the colour of the one it came from."
   fi
   local launcher="$base/$stamp.launch.sh" prompt_file="$base/$stamp.prompt.txt"
   printf '%s' "$prompt" >"$prompt_file"
   {
     say '#!/usr/bin/env bash'
-    say "cd $(q "$dir") || exit 1"
+    say "cd $(q "$here") || exit 1"
     say "prompt=\$(cat $(q "$prompt_file"))"
     local args="" a
     for a in ${extra[@]+"${extra[@]}"}; do args+=" $(q "$a")"; done

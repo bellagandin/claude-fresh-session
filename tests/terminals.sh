@@ -64,7 +64,7 @@ run() {
   shift
   mkdir -p "$log"
   : >"$log/calls"
-  (cd "$project" && env -i PATH="$stub:/usr/bin:/bin" HOME="$tmp/home" LOG="$log" \
+  (cd "$project" && env -i PATH="$stub:/usr/bin:/bin" HOME="$tmp/home" PWD="$project" LOG="$log" \
     CLAUDE_PROJECT_DIR="$project" ${vars[@]+"${vars[@]}"} bash "$@") >"$log/out" 2>&1
 }
 handoff='# Handoff: test
@@ -170,6 +170,50 @@ has "kitty: opens a tab" "$tmp/tab-kitty/calls" "kitten [@] [launch] [--type=tab
 
 printf '%s\n' "$handoff" | run "$tmp/tab-terminal" FAKE_UNAME=Darwin TERM_PROGRAM=Apple_Terminal -- "$newsession" --stdin --name t
 has "Terminal.app: opens a window with the launcher" "$tmp/tab-terminal/script0.applescript" "do script (item 1 of argv)"
+
+echo "# name and colour from the session transcript"
+
+cfgdir="$tmp/cfg"
+tdir="$cfgdir/projects/$(printf '%s' "$project" | sed 's/[^A-Za-z0-9]/-/g')"
+mkdir -p "$tdir"
+printf '%s\n' '{"type":"custom-title","customTitle":"old-title","sessionId":"s"}' \
+  '{"type":"agent-color","agentColor":"blue","sessionId":"s"}' \
+  '{"type":"custom-title","customTitle":"my-work","sessionId":"s"}' \
+  '{"type":"agent-color","agentColor":"pink","sessionId":"s"}' >"$tdir/s.jsonl"
+newest() { ls -t "$project"/.claude/handoff/*."$1" | head -n 1; }
+
+for s in "$hook" "$newsession"; do
+  b=$(basename "$s")
+  printf '%s\n' "$handoff" | run "$tmp/meta-$b" CLAUDE_CONFIG_DIR="$cfgdir" -- "$s" tab --stdin
+  [ "$s" = "$newsession" ] && printf '%s\n' "$handoff" | run "$tmp/meta-$b" CLAUDE_CONFIG_DIR="$cfgdir" -- "$s" --stdin
+  has "$b: /rename title (latest one) names the new session" "$(newest launch.sh)" "claude -n my-work-2"
+  has "$b: /color goes into the first prompt" "$(newest prompt.txt)" "First run /color pink"
+  hasnt "$b: an older colour is ignored" "$(newest prompt.txt)" "/color blue"
+
+  printf '%s\n' "$handoff" | run "$tmp/meta-name-$b" CLAUDE_CONFIG_DIR="$cfgdir" -- "$s" tab --stdin --name given
+  [ "$s" = "$newsession" ] && printf '%s\n' "$handoff" | run "$tmp/meta-name-$b" CLAUDE_CONFIG_DIR="$cfgdir" -- "$s" --stdin --name given
+  has "$b: --name wins over the title" "$(newest launch.sh)" "claude -n given"
+
+  printf '%s\n' "$handoff" | run "$tmp/meta-none-$b" CLAUDE_CONFIG_DIR="$tmp/nocfg" -- "$s" tab --stdin
+  [ "$s" = "$newsession" ] && printf '%s\n' "$handoff" | run "$tmp/meta-none-$b" CLAUDE_CONFIG_DIR="$tmp/nocfg" -- "$s" --stdin
+  has "$b: no transcript falls back to handoff-<stamp>" "$(newest launch.sh)" "claude -n handoff-"
+  hasnt "$b: no transcript, no /color" "$(newest prompt.txt)" "/color"
+done
+
+echo "# new tab starts where the current Claude is"
+
+sub="$project/packages/app"
+mkdir -p "$sub"
+sub=$(cd "$sub" && pwd -P)  # env -i drops PWD, so the scripts see the physical path
+for s in "$hook" "$newsession"; do
+  b=$(basename "$s"); log="$tmp/here-$b"; mkdir -p "$log"; : >"$log/calls"
+  args=(--stdin --name here); [ "$s" = "$hook" ] && args=(tab "${args[@]}")
+  printf '%s\n' "$handoff" | (cd "$sub" && env -i PATH="$stub:/usr/bin:/bin" HOME="$tmp/home" LOG="$log" \
+    CLAUDE_PROJECT_DIR="$project" TMUX=/tmp/t,1,0 TMUX_PANE=%1 bash "$s" ${args[@]+"${args[@]}"}) >"$log/out" 2>&1
+  has "$b: tmux window opens in the subfolder" "$log/calls" "[-c] [$sub]"
+  has "$b: launcher cds to the subfolder" "$(newest launch.sh)" "cd $(printf '%q' "$sub")"
+  hasnt "$b: prompt points at the handoff by absolute path" "$(newest prompt.txt)" "in .claude/handoff"
+done
 
 for s in "$hook" "$newsession"; do
   if bash -n "$s"; then ok "syntax: $(basename "$s")"; else bad "syntax: $(basename "$s")"; fi
