@@ -60,6 +60,53 @@ prepare_base() {
   [ -f "$base/.gitignore" ] || printf '*\n' >"$base/.gitignore"
 }
 
+# Ghostty (1.3+) has no environment variable for its terminal, so ask it which terminal runs in this folder: the
+# focused one if its folder matches, else the only one with that folder. Prints the terminal's id, or nothing.
+ghostty_terminal_id() {
+  local listing want kind id wd focused="" match="" count=0
+  listing=$(osascript - 2>/dev/null <<"APPLESCRIPT"
+set sep to character id 9
+set out to ""
+tell application "Ghostty"
+  try
+    set ft to focused terminal of selected tab of front window
+    set out to out & "focused" & sep & (id of ft as text) & sep & (working directory of ft as text) & linefeed
+  end try
+  repeat with t in terminals
+    try
+      set out to out & "any" & sep & (id of t as text) & sep & (working directory of t as text) & linefeed
+    end try
+  end repeat
+end tell
+return out
+APPLESCRIPT
+  ) || return 0
+  want=$(norm_dir "$dir")
+  while IFS=$'\t' read -r kind id wd; do
+    [ -n "$id" ] || continue
+    [ "$(norm_dir "$wd")" = "$want" ] || continue
+    if [ "$kind" = focused ]; then
+      focused="$id"
+    else
+      match="$id"
+      count=$((count + 1))
+    fi
+  done <<<"$listing"
+  if [ -n "$focused" ]; then
+    say "$focused"
+  elif [ "$count" = 1 ]; then
+    say "$match"
+  fi
+}
+
+# A folder as Ghostty may report it (file:// URL, trailing slash) in plain form.
+norm_dir() {
+  local d="${1#file://}"
+  d="${d#localhost}"
+  d="${d%/}"
+  say "${d:-/}"
+}
+
 # Open a new tab (or window) in the terminal this session runs in, running the launcher script.
 open_tab() { # launcher name
   local launcher="$1" name="$2"
@@ -68,11 +115,20 @@ open_tab() { # launcher name
   fi
   case "${TERM_PROGRAM:-}" in
     iTerm.app)
-      osascript - "bash $(q "$launcher")" <<'APPLESCRIPT' && say "Opened a new iTerm2 tab." && return 0
+      # The tab goes in the window that holds this session, not whichever window is in front.
+      osascript - "bash $(q "$launcher")" "${ITERM_SESSION_ID#*:}" <<'APPLESCRIPT' && say "Opened a new iTerm2 tab." && return 0
 on run argv
   tell application "iTerm2"
     if (count of windows) is 0 then create window with default profile
-    tell current window
+    set targetWindow to current window
+    repeat with w in windows
+      repeat with t in tabs of w
+        repeat with s in sessions of t
+          if unique id of s is (item 2 of argv) then set targetWindow to w
+        end repeat
+      end repeat
+    end repeat
+    tell targetWindow
       set newTab to (create tab with default profile)
       tell current session of newTab to write text (item 1 of argv)
     end tell
@@ -105,7 +161,8 @@ APPLESCRIPT
       if [ "$(uname)" = Darwin ]; then
         # Ghostty 1.3+ opens a tab by AppleScript. The launcher goes in as typed input, so the login shell and its PATH
         # load first (-e would skip them). Older Ghostty gets a new window.
-        osascript - "$here" "bash $(q "$launcher")" >/dev/null 2>&1 <<'APPLESCRIPT' && say "Opened a new Ghostty tab." && return 0
+        # The tab goes in the window that holds this session (found by its terminal id), else the front window.
+        osascript - "$here" "bash $(q "$launcher")" "$(ghostty_terminal_id)" >/dev/null 2>&1 <<'APPLESCRIPT' && say "Opened a new Ghostty tab." && return 0
 on run argv
   tell application "Ghostty"
     set cfg to new surface configuration
@@ -113,9 +170,19 @@ on run argv
     set initial input of cfg to (item 2 of argv) & linefeed
     if (count of windows) is 0 then
       new window with configuration cfg
-    else
-      new tab in front window with configuration cfg
+      return
     end if
+    set targetWindow to front window
+    if (item 3 of argv) is not "" then
+      repeat with w in windows
+        repeat with tb in tabs of w
+          repeat with t in terminals of tb
+            if (id of t as text) is (item 3 of argv) then set targetWindow to w
+          end repeat
+        end repeat
+      end repeat
+    end if
+    new tab in targetWindow with configuration cfg
   end tell
 end run
 APPLESCRIPT

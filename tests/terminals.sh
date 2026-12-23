@@ -159,11 +159,16 @@ PY
 printf '%s\n' "$handoff" | run "$tmp/tab-ghostty" FAKE_UNAME=Darwin TERM_PROGRAM=ghostty -- "$hook" tab --stdin --name g
 has "Ghostty: says it opened a tab" "$tmp/tab-ghostty/out" "Opened a new Ghostty tab."
 has "Ghostty: passes this folder" "$tmp/tab-ghostty/calls" "[$project]"
-has "Ghostty: types the launcher as input" "$tmp/tab-ghostty/script0.applescript" "set initial input of cfg"
+has "Ghostty: types the launcher as input" "$tmp/tab-ghostty/script1.applescript" "set initial input of cfg"
+has "Ghostty: opens the tab in the window holding this terminal" "$tmp/tab-ghostty/script1.applescript" "new tab in targetWindow"
 hasnt "Ghostty: no -e window when the tab worked" "$tmp/tab-ghostty/calls" "open [-na]"
 
 printf '%s\n' "$handoff" | run "$tmp/tab-ghostty-old" FAKE_UNAME=Darwin TERM_PROGRAM=ghostty FAKE_OSASCRIPT_RC=1 -- "$hook" tab --stdin --name g
 has "Ghostty before 1.3: falls back to a new window" "$tmp/tab-ghostty-old/calls" "open [-na] [Ghostty]"
+
+printf '%s\n' "$handoff" | run "$tmp/tab-iterm" FAKE_UNAME=Darwin TERM_PROGRAM=iTerm.app ITERM_SESSION_ID=w1t0p0:ABC-123 -- "$newsession" --stdin --name i
+has "iTerm2: passes this session's id" "$tmp/tab-iterm/calls" "[ABC-123]"
+has "iTerm2: opens the tab in the window holding this session" "$tmp/tab-iterm/script0.applescript" "tell targetWindow"
 
 printf '%s\n' "$handoff" | run "$tmp/tab-kitty" TERM=xterm-kitty KITTY_WINDOW_ID=7 -- "$newsession" --stdin --name k
 has "kitty: opens a tab" "$tmp/tab-kitty/calls" "kitten [@] [launch] [--type=tab]"
